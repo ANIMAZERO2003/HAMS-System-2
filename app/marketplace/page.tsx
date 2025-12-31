@@ -15,7 +15,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
-import { Search, ShoppingCart, Leaf, Filter, User, Star, Phone, MapPin, Package, CheckCircle } from "lucide-react"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Search, ShoppingCart, Leaf, Filter, User, Star, Phone, MapPin, Package, CheckCircle, Clock, FileText } from "lucide-react"
 import { toast } from "sonner"
 import PaymentGateway from "@/components/marketplace/PaymentGateway"
 
@@ -47,6 +48,22 @@ interface CartItem {
   quantity: number
 }
 
+interface Order {
+  id: string
+  orderNumber: string
+  transactionDate: string
+  items: Array<{
+    productName: string
+    farmerName: string
+    quantity: number
+    unitPrice: number
+    totalPrice: number
+  }>
+  totalAmount: number
+  orderStatus: string
+  paymentStatus: string
+}
+
 export default function MarketplacePage() {
   const router = useRouter()
   const [currentUser, setCurrentUser] = useState<any>(null)
@@ -56,8 +73,12 @@ export default function MarketplacePage() {
   const [cart, setCart] = useState<CartItem[]>([])
   const [showCart, setShowCart] = useState(false)
   const [showCheckout, setShowCheckout] = useState(false)
+  const [showOrderConfirmed, setShowOrderConfirmed] = useState(false)
+  const [confirmedOrder, setConfirmedOrder] = useState<any>(null)
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
   const [purchaseQuantity, setPurchaseQuantity] = useState(1)
+  const [activeTab, setActiveTab] = useState("marketplace")
+  const [customerOrders, setCustomerOrders] = useState<Order[]>([])
   
   // Filters
   const [searchQuery, setSearchQuery] = useState("")
@@ -79,6 +100,7 @@ export default function MarketplacePage() {
   useEffect(() => {
     checkAuth()
     loadProducts()
+    loadCustomerOrders()
   }, [])
 
   useEffect(() => {
@@ -120,6 +142,47 @@ export default function MarketplacePage() {
       toast.error("Error loading marketplace products: " + (error?.message || 'Network error'))
     } finally {
       setIsLoading(false)
+    }
+  }
+
+  const loadCustomerOrders = async () => {
+    const user = JSON.parse(localStorage.getItem("hams_user") || "{}")
+    if (!user.id) return
+    
+    try {
+      const response = await fetch(`/api/marketplace/purchase?customerId=${user.id}`)
+      const data = await response.json()
+      
+      if (data.success) {
+        // Group sales by order number
+        const ordersMap = new Map()
+        data.data?.forEach((sale: any) => {
+          const orderNumber = sale.order_number
+          if (!ordersMap.has(orderNumber)) {
+            ordersMap.set(orderNumber, {
+              id: sale.id,
+              orderNumber: orderNumber,
+              transactionDate: sale.transaction_date,
+              items: [],
+              totalAmount: 0,
+              orderStatus: sale.order_status,
+              paymentStatus: sale.payment_status
+            })
+          }
+          const order = ordersMap.get(orderNumber)
+          order.items.push({
+            productName: sale.productName,
+            farmerName: sale.farmerName,
+            quantity: sale.quantity,
+            unitPrice: sale.unit_price_lkr,
+            totalPrice: sale.total_amount_lkr
+          })
+          order.totalAmount += sale.total_amount_lkr
+        })
+        setCustomerOrders(Array.from(ordersMap.values()))
+      }
+    } catch (error) {
+      console.error("Error loading orders:", error)
     }
   }
 
@@ -183,19 +246,30 @@ export default function MarketplacePage() {
   }
 
   const addToCart = (product: Product, quantity: number) => {
+    // Check if quantity exceeds available stock
+    if (quantity > product.quantity) {
+      toast.error(`Only ${product.quantity} ${product.unit} available in stock`)
+      return
+    }
+    
     const existingItem = cart.find(item => item.product.id === product.id)
     
     if (existingItem) {
+      const newQuantity = existingItem.quantity + quantity
+      if (newQuantity > product.quantity) {
+        toast.error(`Cannot add more. Only ${product.quantity} ${product.unit} available`)
+        return
+      }
       setCart(cart.map(item => 
         item.product.id === product.id 
-          ? { ...item, quantity: item.quantity + quantity }
+          ? { ...item, quantity: newQuantity }
           : item
       ))
     } else {
       setCart([...cart, { product, quantity }])
     }
     
-    toast.success(`Added ${quantity}kg of ${product.productName} to cart`)
+    toast.success(`Added ${quantity}${product.unit} of ${product.productName} to cart`)
   }
 
   const removeFromCart = (productId: string) => {
@@ -263,7 +337,18 @@ export default function MarketplacePage() {
       const result = await response.json()
 
       if (result.success) {
-        toast.success("Purchase completed successfully!")
+        // Show order confirmation
+        setConfirmedOrder({
+          orderId: result.purchaseId,
+          totalAmount: getCartTotal(),
+          itemCount: cart.length,
+          items: cart.map(item => ({
+            productName: item.product.productName,
+            quantity: item.quantity,
+            totalPrice: item.product.unitPrice * item.quantity
+          }))
+        })
+        setShowOrderConfirmed(true)
         setCart([])
         setShowCart(false)
         setShowCheckout(false)
@@ -277,6 +362,10 @@ export default function MarketplacePage() {
         
         // Refresh products to show updated stock
         loadProducts()
+        // Refresh customer orders
+        loadCustomerOrders()
+        // Switch to orders tab
+        setActiveTab("orders")
       } else {
         toast.error(result.error || "Failed to complete purchase")
       }
@@ -354,204 +443,289 @@ export default function MarketplacePage() {
       </header>
 
       <div className="max-w-7xl mx-auto px-4 py-8">
-        {/* Search and Filters */}
-        <div className="bg-white rounded-lg shadow-sm p-6 mb-8">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
-            <div className="lg:col-span-2">
-              <Label htmlFor="search">Search Products</Label>
-              <div className="relative mt-1">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                <Input
-                  id="search"
-                  placeholder="Search products or farmers..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-10"
-                />
-              </div>
-            </div>
-            
-            <div>
-              <Label htmlFor="category">Category</Label>
-              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                <SelectTrigger className="mt-1">
-                  <SelectValue placeholder="All Categories" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Categories</SelectItem>
-                  <SelectItem value="vegetables">Vegetables</SelectItem>
-                  <SelectItem value="fruits">Fruits</SelectItem>
-                  <SelectItem value="rice">Rice</SelectItem>
-                  <SelectItem value="spices">Spices</SelectItem>
-                  <SelectItem value="dairy">Dairy</SelectItem>
-                  <SelectItem value="other">Other</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+        <Tabs value={activeTab} onValueChange={setActiveTab}>
+          <TabsList className="mb-6">
+            <TabsTrigger value="marketplace" className="flex items-center gap-2">
+              <Package className="h-4 w-4" />
+              Marketplace
+            </TabsTrigger>
+            <TabsTrigger value="orders" className="flex items-center gap-2">
+              <FileText className="h-4 w-4" />
+              My Orders
+              {customerOrders.length > 0 && (
+                <Badge variant="secondary" className="ml-1">
+                  {customerOrders.length}
+                </Badge>
+              )}
+            </TabsTrigger>
+          </TabsList>
 
-            <div>
-              <Label htmlFor="gsd">Location (GSD)</Label>
-              <Select value={gsdFilter} onValueChange={setGsdFilter}>
-                <SelectTrigger className="mt-1">
-                  <SelectValue placeholder="All Locations" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Locations</SelectItem>
-                  {Array.from({ length: 131 }, (_, i) => i + 1).map(gsd => (
-                    <SelectItem key={gsd} value={`gsd-${gsd}`}>GSD {gsd}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label htmlFor="status">Stock Status</Label>
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="mt-1">
-                  <SelectValue placeholder="All Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Products</SelectItem>
-                  <SelectItem value="in_stock">In Stock</SelectItem>
-                  <SelectItem value="limited_stock">Limited Stock</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label htmlFor="sort">Sort By</Label>
-              <Select value={sortBy} onValueChange={setSortBy}>
-                <SelectTrigger className="mt-1">
-                  <SelectValue placeholder="Sort by" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="featured">Featured</SelectItem>
-                  <SelectItem value="price_low">Price: Low to High</SelectItem>
-                  <SelectItem value="price_high">Price: High to Low</SelectItem>
-                  <SelectItem value="quantity">Quantity Available</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="flex items-center mt-4 space-x-4">
-            <label className="flex items-center space-x-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={organicOnly}
-                onChange={(e) => setOrganicOnly(e.target.checked)}
-                className="rounded border-gray-300 text-green-600 focus:ring-green-500"
-              />
-              <span className="text-sm">Organic Only</span>
-            </label>
-          </div>
-        </div>
-
-        {/* Products Grid */}
-        {isLoading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="bg-white rounded-lg shadow-sm p-6 animate-pulse">
-                <div className="h-48 bg-gray-200 rounded mb-4"></div>
-                <div className="h-4 bg-gray-200 rounded w-3/4 mb-2"></div>
-                <div className="h-4 bg-gray-200 rounded w-1/2"></div>
-              </div>
-            ))}
-          </div>
-        ) : filteredProducts.length === 0 ? (
-          <div className="text-center py-16">
-            <Package className="h-16 w-16 text-gray-400 mx-auto mb-4" />
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">No products found</h3>
-            <p className="text-gray-600 mb-4">
-              {products.length === 0 
-                ? "No products available in the marketplace yet."
-                : "Try adjusting your filters to find more products."}
-            </p>
-            {products.length === 0 && (
-              <p className="text-sm text-gray-500">
-                Farmers haven't added their harvest to the marketplace yet.
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {filteredProducts.map((product) => (
-              <Card key={product.id} className="hover:shadow-lg transition-shadow">
-                <CardContent className="p-6">
-                  <div className="flex justify-between items-start mb-4">
-                    <div>
-                      {product.featured && (
-                        <Badge className="bg-yellow-500 mb-2">Featured</Badge>
-                      )}
-                      <h3 className="text-lg font-semibold">{product.productName}</h3>
-                      <p className="text-sm text-gray-600">{product.productCategory}</p>
-                    </div>
-                    {getQualityBadge(product.qualityGrade)}
+          <TabsContent value="marketplace">
+            {/* Search and Filters */}
+            <div className="bg-white rounded-lg shadow-sm p-6 mb-8">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+                <div className="lg:col-span-2">
+                  <Label htmlFor="search">Search Products</Label>
+                  <div className="relative mt-1">
+                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+                    <Input
+                      id="search"
+                      placeholder="Search products or farmers..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="pl-10"
+                    />
                   </div>
+                </div>
+                
+                <div>
+                  <Label htmlFor="category">Category</Label>
+                  <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                    <SelectTrigger className="mt-1">
+                      <SelectValue placeholder="All Categories" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Categories</SelectItem>
+                      <SelectItem value="vegetables">Vegetables</SelectItem>
+                      <SelectItem value="fruits">Fruits</SelectItem>
+                      <SelectItem value="rice">Rice</SelectItem>
+                      <SelectItem value="spices">Spices</SelectItem>
+                      <SelectItem value="dairy">Dairy</SelectItem>
+                      <SelectItem value="other">Other</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
 
-                  {product.variety && (
-                    <p className="text-sm text-gray-500 mb-2">Variety: {product.variety}</p>
-                  )}
+                <div>
+                  <Label htmlFor="gsd">Location (GSD)</Label>
+                  <Select value={gsdFilter} onValueChange={setGsdFilter}>
+                    <SelectTrigger className="mt-1">
+                      <SelectValue placeholder="All Locations" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Locations</SelectItem>
+                      {Array.from({ length: 131 }, (_, i) => i + 1).map(gsd => (
+                        <SelectItem key={gsd} value={`gsd-${gsd}`}>GSD {gsd}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
 
-                  <div className="space-y-2 mb-4">
-                    <div className="flex items-center text-sm text-gray-600">
-                      <User className="h-4 w-4 mr-2" />
-                      {product.farmerName}
-                    </div>
-                    <div className="flex items-center text-sm text-gray-600">
-                      <MapPin className="h-4 w-4 mr-2" />
-                      {product.gsdLocation}
-                    </div>
-                    <div className="flex items-center text-sm text-gray-600">
-                      <Star className="h-4 w-4 mr-2 text-yellow-500" />
-                      {product.farmerRating.toFixed(1)} ({product.farmerReviews} reviews)
-                    </div>
-                    {product.organicCertified && (
-                      <div className="flex items-center text-sm text-green-600">
-                        <CheckCircle className="h-4 w-4 mr-2" />
-                        Organic Certified
+                <div>
+                  <Label htmlFor="status">Stock Status</Label>
+                  <Select value={statusFilter} onValueChange={setStatusFilter}>
+                    <SelectTrigger className="mt-1">
+                      <SelectValue placeholder="All Status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Products</SelectItem>
+                      <SelectItem value="in_stock">In Stock</SelectItem>
+                      <SelectItem value="limited_stock">Limited Stock</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label htmlFor="sort">Sort By</Label>
+                  <Select value={sortBy} onValueChange={setSortBy}>
+                    <SelectTrigger className="mt-1">
+                      <SelectValue placeholder="Sort by" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="featured">Featured</SelectItem>
+                      <SelectItem value="price_low">Price: Low to High</SelectItem>
+                      <SelectItem value="price_high">Price: High to Low</SelectItem>
+                      <SelectItem value="quantity">Quantity Available</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="flex items-center mt-4 space-x-4">
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={organicOnly}
+                    onChange={(e) => setOrganicOnly(e.target.checked)}
+                    className="rounded border-gray-300 text-green-600 focus:ring-green-500"
+                  />
+                  <span className="text-sm">Organic Only</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Products Grid */}
+            {isLoading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div key={i} className="bg-white rounded-lg shadow-sm p-6 animate-pulse">
+                    <div className="h-48 bg-gray-200 rounded mb-4"></div>
+                    <div className="h-4 bg-gray-200 rounded w-3/4 mb-2"></div>
+                    <div className="h-4 bg-gray-200 rounded w-1/2"></div>
+                  </div>
+                ))}
+              </div>
+            ) : filteredProducts.length === 0 ? (
+              <div className="text-center py-16">
+                <Package className="h-16 w-16 text-gray-400 mx-auto mb-4" />
+                <h3 className="text-lg font-semibold text-gray-900 mb-2">No products found</h3>
+                <p className="text-gray-600 mb-4">
+                  {products.length === 0 
+                    ? "No products available in the marketplace yet."
+                    : "Try adjusting your filters to find more products."}
+                </p>
+                {products.length === 0 && (
+                  <p className="text-sm text-gray-500">
+                    Farmers haven't added their harvest to the marketplace yet.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                {filteredProducts.map((product) => (
+                  <Card key={product.id} className="hover:shadow-lg transition-shadow">
+                    <CardContent className="p-6">
+                      <div className="flex justify-between items-start mb-4">
+                        <div>
+                          {product.featured && (
+                            <Badge className="bg-yellow-500 mb-2">Featured</Badge>
+                          )}
+                          <h3 className="text-lg font-semibold">{product.productName}</h3>
+                          <p className="text-sm text-gray-600">{product.productCategory}</p>
+                        </div>
+                        {getQualityBadge(product.qualityGrade)}
                       </div>
-                    )}
-                  </div>
 
-                  <div className="flex justify-between items-center mb-4">
-                    <div>
-                      <p className="text-2xl font-bold text-green-600">
-                        Rs. {product.unitPrice}/{product.unit}
-                      </p>
-                      <p className={`text-sm ${product.inStock ? 'text-green-600' : 'text-red-600'}`}>
-                        {product.quantity > 0 
-                          ? `${product.quantity.toLocaleString()} ${product.unit} available`
-                          : 'Out of stock'}
-                      </p>
-                    </div>
-                  </div>
+                      {product.variety && (
+                        <p className="text-sm text-gray-500 mb-2">Variety: {product.variety}</p>
+                      )}
 
-                  <div className="flex space-x-2">
-                    <Button
-                      variant="outline"
-                      className="flex-1"
-                      onClick={() => {
-                        setSelectedProduct(product)
-                        setPurchaseQuantity(1)
-                      }}
-                    >
-                      View Details
-                    </Button>
-                    <Button
-                      className="flex-1 bg-green-600 hover:bg-green-700"
-                      disabled={!product.inStock || product.quantity <= 0}
-                      onClick={() => addToCart(product, 1)}
-                    >
-                      <ShoppingCart className="h-4 w-4 mr-1" />
-                      Add
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        )}
+                      <div className="space-y-2 mb-4">
+                        <div className="flex items-center text-sm text-gray-600">
+                          <User className="h-4 w-4 mr-2" />
+                          {product.farmerName}
+                        </div>
+                        <div className="flex items-center text-sm text-gray-600">
+                          <MapPin className="h-4 w-4 mr-2" />
+                          {product.gsdLocation}
+                        </div>
+                        <div className="flex items-center text-sm text-gray-600">
+                          <Star className="h-4 w-4 mr-2 text-yellow-500" />
+                          {product.farmerRating.toFixed(1)} ({product.farmerReviews} reviews)
+                        </div>
+                        {product.organicCertified && (
+                          <div className="flex items-center text-sm text-green-600">
+                            <CheckCircle className="h-4 w-4 mr-2" />
+                            Organic Certified
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex justify-between items-center mb-4">
+                        <div>
+                          <p className="text-2xl font-bold text-green-600">
+                            Rs. {product.unitPrice}/{product.unit}
+                          </p>
+                          <p className={`text-sm ${product.inStock ? 'text-green-600' : 'text-red-600'}`}>
+                            {product.quantity > 0 
+                              ? `${product.quantity.toLocaleString()} ${product.unit} available`
+                              : 'Out of stock'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex space-x-2">
+                        <Button
+                          variant="outline"
+                          className="flex-1"
+                          onClick={() => {
+                            setSelectedProduct(product)
+                            setPurchaseQuantity(1)
+                          }}
+                        >
+                          View Details
+                        </Button>
+                        <Button
+                          className="flex-1 bg-green-600 hover:bg-green-700"
+                          disabled={!product.inStock || product.quantity <= 0}
+                          onClick={() => addToCart(product, 1)}
+                        >
+                          <ShoppingCart className="h-4 w-4 mr-1" />
+                          Add
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="orders">
+            {/* Orders Section */}
+            <div className="bg-white rounded-lg shadow-sm p-6">
+              <h2 className="text-2xl font-bold mb-6">My Orders</h2>
+              
+              {customerOrders.length === 0 ? (
+                <div className="text-center py-16">
+                  <FileText className="h-16 w-16 text-gray-400 mx-auto mb-4" />
+                  <h3 className="text-lg font-semibold text-gray-900 mb-2">No orders yet</h3>
+                  <p className="text-gray-600 mb-4">
+                    Your confirmed orders will appear here after you complete a purchase.
+                  </p>
+                  <Button onClick={() => setActiveTab("marketplace")}>
+                    Browse Products
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {customerOrders.map((order) => (
+                    <Card key={order.orderNumber}>
+                      <CardHeader>
+                        <div className="flex justify-between items-center">
+                          <CardTitle className="text-lg">
+                            Order #{order.orderNumber}
+                          </CardTitle>
+                          <div className="flex items-center gap-4">
+                            <Badge className={order.orderStatus === 'confirmed' ? 'bg-green-600' : 'bg-blue-600'}>
+                              {order.orderStatus}
+                            </Badge>
+                            <span className="text-sm text-gray-500">
+                              {new Date(order.transactionDate).toLocaleDateString()}
+                            </span>
+                          </div>
+                        </div>
+                      </CardHeader>
+                      <CardContent>
+                        <div className="space-y-4">
+                          {order.items.map((item, index) => (
+                            <div key={index} className="flex justify-between items-center border-b pb-2">
+                              <div>
+                                <p className="font-medium">{item.productName}</p>
+                                <p className="text-sm text-gray-500">by {item.farmerName}</p>
+                              </div>
+                              <div className="text-right">
+                                <p className="font-medium">
+                                  {item.quantity} × Rs. {item.unitPrice} = Rs. {item.totalPrice.toLocaleString()}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                          <div className="flex justify-between items-center pt-2">
+                            <span className="text-lg font-semibold">Total Amount</span>
+                            <span className="text-xl font-bold text-green-600">
+                              Rs. {order.totalAmount.toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              )}
+            </div>
+          </TabsContent>
+        </Tabs>
       </div>
 
       {/* Product Details Dialog */}
@@ -745,6 +919,81 @@ export default function MarketplacePage() {
               </div>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Order Confirmed Dialog */}
+      <Dialog open={showOrderConfirmed} onOpenChange={setShowOrderConfirmed}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader className="text-center">
+            <div className="flex justify-center mb-4">
+              <div className="h-20 w-20 bg-green-100 rounded-full flex items-center justify-center">
+                <CheckCircle className="h-12 w-12 text-green-600" />
+              </div>
+            </div>
+            <DialogTitle className="text-2xl text-green-600">Order Confirmed!</DialogTitle>
+            <DialogDescription className="text-lg">
+              Your order has been successfully placed.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="bg-gray-50 rounded-lg p-4">
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-gray-600">Order ID:</span>
+                <span className="font-medium">{confirmedOrder?.orderId}</span>
+              </div>
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-gray-600">Items:</span>
+                <span className="font-medium">{confirmedOrder?.itemCount}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-gray-600">Total:</span>
+                <span className="text-xl font-bold text-green-600">
+                  Rs. {confirmedOrder?.totalAmount?.toLocaleString()}
+                </span>
+              </div>
+            </div>
+
+            <div className="border-t pt-4">
+              <h4 className="font-medium mb-2">Order Items:</h4>
+              {confirmedOrder?.items?.map((item: any, index: number) => (
+                <div key={index} className="flex justify-between text-sm py-1">
+                  <span>{item.productName} × {item.quantity}</span>
+                  <span className="font-medium">Rs. {item.totalPrice.toLocaleString()}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+              <div className="flex items-start gap-2">
+                <Clock className="h-5 w-5 text-blue-600 mt-0.5" />
+                <p className="text-sm text-blue-700">
+                  You will receive a notification when your order is ready for pickup. 
+                  The farmer has been notified of your order.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex gap-2 mt-6">
+            <Button 
+              variant="outline" 
+              className="flex-1" 
+              onClick={() => setShowOrderConfirmed(false)}
+            >
+              Close
+            </Button>
+            <Button 
+              className="flex-1 bg-green-600 hover:bg-green-700"
+              onClick={() => {
+                setShowOrderConfirmed(false)
+                setActiveTab("orders")
+              }}
+            >
+              View My Orders
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
 

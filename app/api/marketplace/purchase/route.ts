@@ -89,11 +89,12 @@ export async function POST(request: NextRequest) {
         SET stock_quantity = stock_quantity - ?, 
             sales_count = sales_count + 1,
             total_revenue_lkr = total_revenue_lkr + ?,
+            in_stock = CASE WHEN stock_quantity - ? <= 0 THEN FALSE ELSE in_stock END,
             updated_at = NOW()
         WHERE id = ?
       `
       
-      await query(updateStockSql, [item.quantity, item.totalPrice, item.productId])
+      await query(updateStockSql, [item.quantity, item.totalPrice, item.quantity, item.productId])
 
       // Create notification for farmer
       const notificationSql = `

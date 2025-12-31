@@ -458,7 +458,6 @@ export default function FarmerDashboard() {
         land_title: landForm.name,
         land_type: landForm.type,
         total_area_hectares: Number.parseFloat(landForm.size),
-        cultivated_area_hectares: Number.parseFloat(landForm.size), // Assuming all land is cultivated
         soil_type: landForm.soil_type,
         ownership_type: 'owned',
         address: landForm.location,

@@ -67,7 +67,7 @@ export async function POST(request: NextRequest) {
       landData.land_title,
       landData.land_type,
       landData.total_area_hectares,
-      landData.cultivated_area_hectares || landData.total_area_hectares,
+      0, // cultivated_area_hectares starts at 0 - no land is cultivated yet
       landData.soil_type || null,
       landData.ownership_type || 'owned',
       landData.address || landData.location || null

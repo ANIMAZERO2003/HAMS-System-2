@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
 import {
   Leaf,
   LayoutDashboard,
@@ -25,6 +26,7 @@ import {
   Trash2,
   X,
   FileText,
+  Clock,
 } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { NotificationDropdown } from "@/components/notifications/NotificationDropdown"
@@ -46,12 +48,16 @@ export default function CustomerDashboard() {
     sortBy: 'newest',
     organic: false
   })
+  const [customerOrders, setCustomerOrders] = useState<any[]>([])
+  const [totalOrders, setTotalOrders] = useState(0)
+  const [totalSpent, setTotalSpent] = useState(0)
 
   const router = useRouter()
 
   useEffect(() => {
     checkAuth()
     loadHarvestProducts()
+    loadCustomerOrders()
   }, [])
 
   const checkAuth = () => {
@@ -82,6 +88,51 @@ export default function CustomerDashboard() {
       showSuccess('Error loading products')
     } finally {
       setIsLoading(false)
+    }
+  }
+
+  const loadCustomerOrders = async () => {
+    const user = JSON.parse(localStorage.getItem("hams_user") || "{}")
+    if (!user.id) return
+    
+    try {
+      const response = await fetch(`/api/marketplace/purchase?customerId=${user.id}`)
+      const data = await response.json()
+      
+      if (data.success) {
+        // Group sales by order number
+        const ordersMap = new Map()
+        let total = 0
+        data.data?.forEach((sale: any) => {
+          const orderNumber = sale.order_number
+          if (!ordersMap.has(orderNumber)) {
+            ordersMap.set(orderNumber, {
+              id: sale.id,
+              orderNumber: orderNumber,
+              transactionDate: sale.transaction_date,
+              items: [],
+              totalAmount: 0,
+              orderStatus: sale.order_status,
+              paymentStatus: sale.payment_status
+            })
+          }
+          const order = ordersMap.get(orderNumber)
+          order.items.push({
+            productName: sale.productName,
+            farmerName: sale.farmerName,
+            quantity: sale.quantity,
+            unitPrice: sale.unit_price_lkr,
+            totalPrice: sale.total_amount_lkr
+          })
+          order.totalAmount += sale.total_amount_lkr
+          total += sale.total_amount_lkr
+        })
+        setCustomerOrders(Array.from(ordersMap.values()))
+        setTotalOrders(ordersMap.size)
+        setTotalSpent(total)
+      }
+    } catch (error) {
+      console.error("Error loading orders:", error)
     }
   }
 
@@ -364,11 +415,16 @@ export default function CustomerDashboard() {
             Marketplace
           </button>
           <button
-            onClick={() => setActiveSection("cart")}
-            className={`w-full flex items-center px-6 py-3 text-left hover:bg-green-50 hover:text-green-600 ${activeSection === "cart" ? "bg-green-600 text-white" : "text-gray-700"}`}
+            onClick={() => setActiveSection("orders")}
+            className={`w-full flex items-center px-6 py-3 text-left hover:bg-green-50 hover:text-green-600 ${activeSection === "orders" ? "bg-green-600 text-white" : "text-gray-700"}`}
           >
-            <Package className="h-5 w-5 mr-3" />
-            Cart & Analytics
+            <FileText className="h-5 w-5 mr-3" />
+            My Orders
+            {customerOrders.length > 0 && (
+              <span className="ml-auto bg-white text-green-600 px-2 py-0.5 rounded-full text-xs font-medium">
+                {customerOrders.length}
+              </span>
+            )}
           </button>
         </nav>
       </div>
@@ -429,8 +485,8 @@ export default function CustomerDashboard() {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="text-sm font-medium text-gray-600">Total Orders</p>
-                        <p className="text-3xl font-bold text-gray-900">0</p>
-                        <p className="text-sm text-green-600">+0 this month</p>
+                        <p className="text-3xl font-bold text-gray-900">{totalOrders}</p>
+                        <p className="text-sm text-green-600">+{totalOrders} this month</p>
                       </div>
                       <div className="h-12 w-12 bg-blue-100 rounded-lg flex items-center justify-center">
                         <ShoppingCart className="h-6 w-6 text-blue-600" />
@@ -444,7 +500,7 @@ export default function CustomerDashboard() {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="text-sm font-medium text-gray-600">Active Orders</p>
-                        <p className="text-3xl font-bold text-gray-900">0</p>
+                        <p className="text-3xl font-bold text-gray-900">{customerOrders.filter(o => o.orderStatus === 'confirmed').length}</p>
                         <p className="text-sm text-blue-600">In progress</p>
                       </div>
                       <div className="h-12 w-12 bg-green-100 rounded-lg flex items-center justify-center">
@@ -474,7 +530,7 @@ export default function CustomerDashboard() {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="text-sm font-medium text-gray-600">Total Spent</p>
-                        <p className="text-3xl font-bold text-gray-900">Rs. 0</p>
+                        <p className="text-3xl font-bold text-gray-900">Rs. {totalSpent.toLocaleString()}</p>
                         <p className="text-sm text-orange-600">This year</p>
                       </div>
                       <div className="h-12 w-12 bg-orange-100 rounded-lg flex items-center justify-center">
@@ -720,6 +776,75 @@ export default function CustomerDashboard() {
             </div>
           )}
 
+          {/* Orders Section */}
+          {activeSection === "orders" && (
+            <div>
+              <h2 className="text-2xl font-bold mb-6">My Orders</h2>
+              
+              {customerOrders.length === 0 ? (
+                <Card>
+                  <CardContent className="py-16">
+                    <div className="text-center">
+                      <FileText className="h-16 w-16 text-gray-400 mx-auto mb-4" />
+                      <h3 className="text-lg font-semibold text-gray-900 mb-2">No orders yet</h3>
+                      <p className="text-gray-600 mb-4">
+                        Your confirmed orders will appear here after you complete a purchase.
+                      </p>
+                      <Button onClick={() => setActiveSection("marketplace")}>
+                        Browse Products
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              ) : (
+                <div className="space-y-6">
+                  {customerOrders.map((order) => (
+                    <Card key={order.orderNumber}>
+                      <CardHeader>
+                        <div className="flex justify-between items-center">
+                          <CardTitle className="text-lg">
+                            Order #{order.orderNumber}
+                          </CardTitle>
+                          <div className="flex items-center gap-4">
+                            <Badge className={order.orderStatus === 'confirmed' ? 'bg-green-600' : 'bg-blue-600'}>
+                              {order.orderStatus}
+                            </Badge>
+                            <span className="text-sm text-gray-500 flex items-center gap-1">
+                              <Clock className="h-4 w-4" />
+                              {new Date(order.transactionDate).toLocaleDateString()}
+                            </span>
+                          </div>
+                        </div>
+                      </CardHeader>
+                      <CardContent>
+                        <div className="space-y-4">
+                          {order.items.map((item: any, index: number) => (
+                            <div key={index} className="flex justify-between items-center border-b pb-2">
+                              <div>
+                                <p className="font-medium">{item.productName}</p>
+                                <p className="text-sm text-gray-500">by {item.farmerName}</p>
+                              </div>
+                              <div className="text-right">
+                                <p className="font-medium">
+                                  {item.quantity} × Rs. {item.unitPrice} = Rs. {item.totalPrice.toLocaleString()}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                          <div className="flex justify-between items-center pt-2">
+                            <span className="text-lg font-semibold">Total Amount</span>
+                            <span className="text-xl font-bold text-green-600">
+                              Rs. {order.totalAmount.toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Cart & Analytics Section */}
           {activeSection === "cart" && (
